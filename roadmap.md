@@ -1,0 +1,12 @@
+# MB Grocery delivery roadmap
+- [x] Customer storefront, categories, search, product details, galleries, variants and synchronized cart
+- [x] Cloud catalog, inventory history and secure admin management
+- [x] Customer login, profiles, addresses, wishlist and order history
+- [x] Validated COD checkout, order tracking, cancellation stock restoration and receipts — verified with temporary test stock
+- [x] Coupons with expiry/usage validation, settings, sales charts and CSV reporting
+- [ ] Online payments — waiting for merchant payment provider credentials and verification
+- [ ] Phone OTP — waiting for SMS provider configuration
+- [ ] Verified live catalog and launch — waiting for store prices, actual inventory and service details; checkout remains closed
+- [x] Owner administrator assignment — prateekpancholi9@gmail.com has administrator access
+- [x] Order links with an invalid number (such as /order/1) show "order not found" instead of a uuid database error
+- [x] Admin panel completion: /admin page, homepage banners, order details, product/category fixes — verified in browser (order details untested: no orders yet)

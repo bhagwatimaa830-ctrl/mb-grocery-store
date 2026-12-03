@@ -1,0 +1,1 @@
+REVOKE EXECUTE ON FUNCTION public.create_profile() FROM public,anon,authenticated; GRANT EXECUTE ON FUNCTION public.create_profile() TO service_role;

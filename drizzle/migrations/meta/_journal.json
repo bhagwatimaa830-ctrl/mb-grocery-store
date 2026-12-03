@@ -1,0 +1,48 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796028204396,
+      "tag": "0000_grocery_platform",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796028692794,
+      "tag": "0001_secure_profile_trigger",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796028973026,
+      "tag": "0002_grocery_inventory_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796029042643,
+      "tag": "0003_checkout_coupon_and_policy_validation",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796095646809,
+      "tag": "0004_restrict_coupon_and_photo_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796110534581,
+      "tag": "0005_homepage_banners",
+      "breakpoints": true
+    }
+  ]
+}
