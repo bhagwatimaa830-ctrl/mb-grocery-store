@@ -38,7 +38,7 @@ export const BESTSELLER_SCALE_PRESETS = [
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   bestsellerCount: 6,
   bestsellerScale: 100,
-  etaText: "Delivery in 11 minutes",
+  etaText: "Delivery in 21 minutes",
   freeDeliveryThreshold: 199,
   deliveryFee: 25,
   storeOpen: true,
