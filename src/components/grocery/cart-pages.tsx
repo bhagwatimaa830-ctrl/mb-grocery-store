@@ -3,29 +3,31 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ShoppingBag, ArrowRight, Tag, ShieldCheck, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 import { useStore } from "./store";
 import { QuantityControl } from "./product-card";
-import { money, productImages } from "@/data/catalogData";
+import { money } from "@/data/catalogData";
+import { productImageUrl } from "@/lib/product-image";
+import DeliveryDetails from "../../checkout/DeliveryDetails";
+import { useDeliveryForm } from "../../checkout/useDeliveryForm";
+import { appendMapsLink, toDeliveryPayload } from "../../checkout/delivery";
+
+/** Store WhatsApp number (country code + number, digits only) that receives every order. */
+const STORE_WHATSAPP = "917771999107";
+
 export function CartPage({ checkout = false }: { checkout?: boolean }) {
   const { cart, products, totals, settings, user, clear } = useStore();
   const nav = useNavigate();
+  const delivery = useDeliveryForm();
+
   const [coupon, setCoupon] = useState("");
   const [applied, setApplied] = useState("");
   const [discount, setDiscount] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [address, setAddress] = useState("");
-  const [house, setHouse] = useState("");
-  const [landmark, setLandmark] = useState("");
-  const [pincode, setPincode] = useState("452010");
-  const [instructions, setInstructions] = useState("");
-  const [label, setLabel] = useState("Home");
   const [save, setSave] = useState(true);
+
   const apply = async () => {
     const { data: rows, error } = await supabase.rpc("validate_coupon", { _code: coupon.trim() });
     const data = rows?.[0];
@@ -43,45 +45,143 @@ export function CartPage({ checkout = false }: { checkout?: boolean }) {
     setApplied(data.code);
     toast.success("Coupon applied");
   };
+
+  /** The clean order message that opens in WhatsApp. */
+  const buildWhatsappMessage = (
+    orderId: string,
+    fullAddress: string,
+    payable: number,
+    details: ReturnType<typeof toDeliveryPayload>,
+  ) => {
+    const lines = products.flatMap((p) =>
+      p.variants
+        .filter((v) => (cart[v.id] ?? 0) > 0)
+        .map((v, i) => {
+          const qty = cart[v.id] ?? 0;
+          return `${i + 1}. ${p.name} (${v.pack_size}) x ${qty} = ${money(v.price * qty)}`;
+        }),
+    );
+    const parts = [
+      "*New order*",
+      `Order: #${orderId.slice(0, 8).toUpperCase()}`,
+      "",
+      `*Name:* ${details.fullName}`,
+      `*Mobile:* ${details.mobile}`,
+      "",
+      "*Items*",
+      ...lines,
+      "",
+      `Item total: ${money(totals.subtotal)}`,
+      `Delivery: ${totals.delivery ? money(totals.delivery) : "FREE"}`,
+      ...(discount > 0 ? [`Coupon ${applied}: -${money(discount)}`] : []),
+      `*Total bill: ${money(payable)}* (Cash on delivery)`,
+      "",
+      `*Address:* ${fullAddress}`,
+      ...(details.note ? [`*Note:* ${details.note}`] : []),
+    ];
+    return appendMapsLink(parts.join("\n"), details.mapsUrl);
+  };
+
   const place = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) {
-      toast.info("Please sign in to place your order");
+    if (!delivery.validate()) return;
+
+    if (!settings.accepting_orders) {
+      toast.error("The store is not accepting orders right now. Please try again later.");
       return;
     }
-    if (
-      products.some((product) => product.is_demo && product.variants.some((v) => cart[v.id] > 0))
-    ) {
-      toast.error("Sample catalog products cannot be ordered.");
+    const unavailable = products.filter(
+      (product) => product.is_demo && product.variants.some((v) => (cart[v.id] ?? 0) > 0),
+    );
+    if (unavailable.length > 0) {
+      toast.error(
+        `Not available for ordering yet: ${unavailable.map((p) => p.name).join(", ")}. Please remove ${
+          unavailable.length > 1 ? "them" : "it"
+        } from your basket.`,
+      );
       return;
     }
+
+    const details = toDeliveryPayload(delivery.form);
+    const streetAddress = [details.house, details.area].filter(Boolean).join(", ");
+    const fullAddress = `${streetAddress}, ${details.city} - ${details.pincode}`;
+
     setBusy(true);
-    const a = {
-      name,
-      phone,
-      address: `${house}, ${address}${landmark ? ", " + landmark : ""}`,
-      pincode,
-      label,
-      instructions,
-      city: "Indore",
+    // Open the WhatsApp tab right now, inside the tap, so the browser does not block it later.
+    const waWindow = window.open("", "_blank");
+    const abort = (message: string) => {
+      waWindow?.close();
+      toast.error(message);
+      setBusy(false);
     };
+
+    // Customers do not need an account: a guest session is created on the spot if needed.
+    let orderUser = user;
+    if (!orderUser) {
+      const { data: guest, error: guestError } = await supabase.auth.signInAnonymously();
+      if (guestError || !guest.user) {
+        abort(
+          "Guest ordering is not switched on yet. Enable 'Anonymous sign-ins' in Supabase Auth.",
+        );
+        return;
+      }
+      orderUser = guest.user;
+    }
+
+    const a = {
+      name: details.fullName,
+      phone: details.mobile,
+      address: streetAddress,
+      pincode: details.pincode,
+      label: "Home",
+      // The map link is also added to the note so it shows in the admin order details.
+      instructions: details.mapsUrl
+        ? `${details.note}${details.note ? "\n" : ""}Location: ${details.mapsUrl}`
+        : details.note,
+      city: details.city,
+      ...(details.lat != null && details.lng != null && details.mapsUrl
+        ? { latitude: details.lat, longitude: details.lng, maps_link: details.mapsUrl }
+        : {}),
+    };
+
     const { data, error } = await supabase.rpc("place_order", {
       _items: cart as Json,
       _address: a as Json,
       _coupon: applied,
     });
-    if (error) toast.error(error.message);
-    else {
-      if (save)
-        await supabase
-          .from("addresses")
-          .insert({ user_id: user.id, name, phone, address: a.address, pincode, label });
-      clear();
-      toast.success("Your order has been placed");
-      nav({ to: "/order/$id", params: { id: data } });
+    if (error) {
+      abort(error.message);
+      return;
     }
+
+    if (save) {
+      await supabase.from("addresses").insert({
+        user_id: orderUser.id,
+        name: details.fullName,
+        phone: details.mobile,
+        address: streetAddress,
+        pincode: details.pincode,
+        label: "Home",
+      });
+    }
+
+    // Build the message while the cart is still filled, then open WhatsApp.
+    const waUrl = `https://wa.me/${STORE_WHATSAPP}?text=${encodeURIComponent(
+      buildWhatsappMessage(String(data), fullAddress, totals.total - discount, details),
+    )}`;
+    if (waWindow) waWindow.location.href = waUrl;
+    else
+      toast.info("Order placed! Send the details to the store on WhatsApp.", {
+        duration: 15000,
+        action: { label: "Open WhatsApp", onClick: () => window.open(waUrl, "_blank") },
+      });
+
+    clear();
+    toast.success("Your order has been placed");
+    nav({ to: "/order/$id", params: { id: data } });
     setBusy(false);
   };
+
   if (!totals.count)
     return (
       <div className="page-container empty-state">
@@ -95,6 +195,7 @@ export function CartPage({ checkout = false }: { checkout?: boolean }) {
         </Button>
       </div>
     );
+
   return (
     <div className="page-container">
       <h1 className="page-title">{checkout ? "Checkout" : "Your basket"}</h1>
@@ -104,110 +205,30 @@ export function CartPage({ checkout = false }: { checkout?: boolean }) {
       <div className="cart-layout">
         <div>
           {checkout ? (
-            <>
-              <h2 className="text-lg font-bold mb-5">Delivery details</h2>
-              {!user && (
-                <div className="notice">
-                  Sign in to checkout securely.{" "}
-                  <Link className="text-primary font-bold" to="/auth">
-                    Sign in
-                  </Link>
-                </div>
-              )}
-              <form id="checkout-form" className="checkout-form" onSubmit={place}>
-                <label>
-                  Full name
-                  <Input
-                    required
-                    minLength={2}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    autoComplete="name"
-                  />
+            <form id="checkout-form" className="space-y-5" onSubmit={place}>
+              <DeliveryDetails delivery={delivery} />
+
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={save}
+                  onChange={(e) => setSave(e.target.checked)}
+                />{" "}
+                Save this address
+              </label>
+
+              <div className="border-t pt-5">
+                <h2 className="text-lg font-bold mb-4">Payment method</h2>
+                <label className="flex items-center gap-2">
+                  <input type="radio" checked readOnly />
+                  Cash on delivery
                 </label>
-                <label>
-                  Mobile number
-                  <Input
-                    required
-                    pattern="[6-9][0-9]{9}"
-                    inputMode="tel"
-                    maxLength={10}
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    autoComplete="tel"
-                  />
-                </label>
-                <label>
-                  House / flat number
-                  <Input required value={house} onChange={(e) => setHouse(e.target.value)} />
-                </label>
-                <label>
-                  Landmark
-                  <Input value={landmark} onChange={(e) => setLandmark(e.target.value)} />
-                </label>
-                <label className="full-width">
-                  Street and area
-                  <Textarea
-                    required
-                    minLength={10}
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    autoComplete="street-address"
-                  />
-                </label>
-                <label>
-                  City
-                  <Input readOnly value="Indore" />
-                </label>
-                <label>
-                  Pincode
-                  <Input
-                    required
-                    pattern="[0-9]{6}"
-                    value={pincode}
-                    onChange={(e) => setPincode(e.target.value)}
-                    maxLength={6}
-                  />
-                </label>
-                <label>
-                  Address type
-                  <select
-                    className="border rounded-md p-2"
-                    value={label}
-                    onChange={(e) => setLabel(e.target.value)}
-                  >
-                    <option>Home</option>
-                    <option>Work</option>
-                    <option>Other</option>
-                  </select>
-                </label>
-                <label className="full-width">
-                  Delivery instructions
-                  <Textarea
-                    value={instructions}
-                    onChange={(e) => setInstructions(e.target.value)}
-                  />
-                </label>
-                <label className="full-width flex-row items-center">
-                  <input
-                    type="checkbox"
-                    checked={save}
-                    onChange={(e) => setSave(e.target.checked)}
-                  />{" "}
-                  Save this address
-                </label>
-                <div className="full-width border-t pt-5">
-                  <h2 className="text-lg font-bold mb-4">Payment method</h2>
-                  <label className="flex-row items-center">
-                    <input type="radio" checked readOnly />
-                    Cash on delivery
-                  </label>
-                  <p className="notice">
-                    Online payment will be available after merchant verification.
-                  </p>
-                </div>
-              </form>
-            </>
+                <p className="notice">
+                  Online payment will be available after merchant verification. After you place
+                  the order, WhatsApp opens with your order details to send to the store.
+                </p>
+              </div>
+            </form>
           ) : (
             <div className="cart-items">
               {products.flatMap((p) =>
@@ -215,7 +236,7 @@ export function CartPage({ checkout = false }: { checkout?: boolean }) {
                   .filter((v) => cart[v.id])
                   .map((v) => (
                     <div className="cart-item" key={v.id}>
-                      <img src={p.image_url ?? productImages[p.image_index]} alt={p.name} />
+                      <img src={productImageUrl(p)} alt={p.name} />
                       <div>
                         <Link to="/product/$id" params={{ id: p.id }}>
                           <h3>{p.name}</h3>
@@ -277,7 +298,7 @@ export function CartPage({ checkout = false }: { checkout?: boolean }) {
           )}
           {!settings.accepting_orders && (
             <div className="notice">
-              The store is preparing to accept orders. Sample products cannot be purchased.
+              The store is not accepting orders right now.
             </div>
           )}
           {checkout ? (
@@ -285,7 +306,7 @@ export function CartPage({ checkout = false }: { checkout?: boolean }) {
               className="w-full mt-4"
               type="submit"
               form="checkout-form"
-              disabled={busy || !user}
+              disabled={busy}
             >
               {busy ? "Placing order…" : "Place COD order"}
               <ArrowRight />

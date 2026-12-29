@@ -9,6 +9,14 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useStore } from "./store";
+import { StoreSettingsPanel } from "./store-settings";
+import { GalleryImagesField } from "./gallery-images-field";
+import { productImageUrl } from "@/lib/product-image";
+import { toStorageRef } from "./product-gallery";
+import { CategoryCollageField } from "./category-collage-field";
+import { emptyCollage, getCategoryCollage, saveCategoryCollage } from "./collage-photos";
+import { CategoryIconManager } from "./category-icon-manager";
+import { HomeSettingsPanel } from "./home-settings-panel";
 import {
   BannersTab,
   OrderDetailsDialog,
@@ -18,11 +26,17 @@ import {
   variantFields,
   type AdminOrder,
 } from "./admin-extras";
-import { money, productImages, type Product, type Variant } from "@/data/catalogData";
+import { money, type Product, type Variant } from "@/data/catalogData";
 import { getAdminData } from "@/lib/admin.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import type { Json } from "@/integrations/supabase/types";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** True only for real UUIDs, so sample ids like "display-..." never reach Supabase uuid columns. */
+const isUuid = (value: string | null | undefined): value is string =>
+  typeof value === "string" && UUID_RE.test(value);
+
 export function AdminPage() {
   const { user, products, categories, settings } = useStore();
   const qc = useQueryClient();
@@ -35,6 +49,7 @@ export function AdminPage() {
   const [category, setCategory] = useState("atta");
   const [description, setDescription] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [gallery, setGallery] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [active, setActive] = useState(true);
   const [catImage, setCatImage] = useState(0);
@@ -53,6 +68,7 @@ export function AdminPage() {
   const [catId, setCatId] = useState("");
   const [catSubs, setCatSubs] = useState("");
   const [catSection, setCatSection] = useState("Grocery & Kitchen");
+  const [catCollage, setCatCollage] = useState<string[]>(emptyCollage);
   const [config, setConfig] = useState(settings);
   const { data, error, isLoading } = useQuery({
     queryKey: ["admin-data", user?.id],
@@ -60,9 +76,13 @@ export function AdminPage() {
     enabled: !!user,
     retry: false,
   });
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["admin-data"] });
-    qc.invalidateQueries({ queryKey: ["catalog"] });
+  // Refetches the admin data and the storefront catalog right away (not just marks them stale),
+  // so a saved photo shows on the storefront without waiting for the 30s auto-refresh.
+  const refresh = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["admin-data"] }),
+      qc.refetchQueries({ queryKey: ["catalog"] }),
+    ]);
   };
   const startEdit = (p: Product | null) => {
     setEdit(p);
@@ -70,6 +90,7 @@ export function AdminPage() {
     setCategory(p?.category_id ?? categories[0]?.id ?? "");
     setDescription(p?.description ?? "");
     setImageUrl(p?.image_url ?? "");
+    setGallery(p?.gallery_images ?? []);
     setActive(p?.active ?? true);
     setVariants(
       p?.variants.map((v) => ({ ...v })) ?? [
@@ -105,28 +126,35 @@ export function AdminPage() {
       toast.error("MRP cannot be lower than the selling price");
       return;
     }
-    const id = edit?.id ?? crypto.randomUUID();
-    const primaryVariant = variants[0];
+    const editId = edit?.id;
+    const id = isUuid(editId) ? editId : crypto.randomUUID();
+    // Sample/non-UUID variant ids are replaced too, so they can be saved safely.
+    const variantRows = variants.map((v) => ({ ...v, id: isUuid(v.id) ? v.id : crypto.randomUUID() }));
+    const primaryVariant = variantRows[0];
     const record = {
       id,
       name,
       category_id: category,
       description,
-      image_url: imageUrl || null,
-      price: primaryVariant.price,
-      mrp: primaryVariant.mrp,
-      unit: primaryVariant.pack_size,
-      stock: variants.reduce((total, variant) => total + variant.stock, 0),
+      // Save portable `storage:<path>` refs (never expiring signed/public URLs).
+      image_url: toStorageRef(imageUrl) || null,
+      gallery_images: [...new Set(gallery.map((src) => toStorageRef(src)).filter(Boolean))],
+      price: primaryVariant?.price ?? 0,
+      mrp: primaryVariant?.mrp ?? null,
+      unit: primaryVariant?.pack_size ?? "",
+      stock: variantRows.reduce((total, variant) => total + variant.stock, 0),
       is_active: active,
     };
-    const { error } = await supabase.from("products").upsert(record);
+    // `as never`: the generated Supabase types may not list gallery_images yet (regenerate types.ts to remove this).
+    const { error } = await supabase.from("products").upsert(record as never);
     if (error) {
       toast.error(error.message);
       return;
     }
     const removed = (edit?.variants ?? [])
       .map((v) => v.id)
-      .filter((vid) => !variants.some((v) => v.id === vid));
+      .filter(isUuid)
+      .filter((vid) => !variantRows.some((v) => v.id === vid));
     if (removed.length) {
       const { error: de } = await supabase.from("variants").delete().in("id", removed);
       if (de) {
@@ -135,7 +163,7 @@ export function AdminPage() {
       }
     }
     const { error: ve } = await supabase.from("variants").upsert(
-      variants.map((v, i) => ({
+      variantRows.map((v, i) => ({
         id: v.id,
         label: v.pack_size,
         price: v.price,
@@ -295,7 +323,7 @@ export function AdminPage() {
                     <tr key={p.id}>
                       <td>
                         <div className="flex items-center gap-3">
-                          <img src={p.image_url ?? productImages[p.image_index]} alt="" />
+                          <img src={productImageUrl(p)} alt="" />
                           {p.name}
                         </div>
                       </td>
@@ -351,6 +379,7 @@ export function AdminPage() {
               setCatName("");
               setCatSubs("");
               setCatImage(0);
+              setCatCollage(emptyCollage());
               setCategoryOpen(true);
             }}
           >
@@ -398,6 +427,7 @@ export function AdminPage() {
                           setCatSection(c.section);
                           setCatSubs(c.subcategories.join(", "));
                           setCatImage(c.image_index);
+                          setCatCollage(getCategoryCollage(c.id));
                           setCategoryOpen(true);
                         }}
                       >
@@ -425,9 +455,15 @@ export function AdminPage() {
               </tbody>
             </table>
           </div>
+          <CategoryIconManager />
         </>
       )}
-      {tab === "Banners" && <BannersTab onChanged={refresh} />}
+      {tab === "Banners" && (
+        <>
+          <HomeSettingsPanel />
+          <BannersTab onChanged={refresh} />
+        </>
+      )}
       {tab === "Inventory" && (
         <>
           <h2 className="text-xl font-bold mb-4">Variant-level inventory</h2>
@@ -713,118 +749,149 @@ export function AdminPage() {
         </>
       )}
       {tab === "Settings" && (
-        <form
-          className="admin-form max-w-3xl"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const { error } = await supabase.from("store_settings").update(config).eq("id", 1);
-            if (error) toast.error(error.message);
-            else {
-              refresh();
-              toast.success("Store settings saved");
-            }
-          }}
-        >
-          <label>
-            Business name
-            <Input
-              value={config.name}
-              onChange={(e) => setConfig({ ...config, name: e.target.value })}
-            />
-          </label>
-          <label>
-            Contact number
-            <Input
-              value={config.contact_number}
-              onChange={(e) => setConfig({ ...config, contact_number: e.target.value })}
-            />
-          </label>
-          {(
-            [
-              ["eta", "Delivery estimate (minutes)"],
-              ["delivery_fee", "Delivery fee (₹)"],
-              ["free_delivery_above", "Free delivery above (₹)"],
-              ["minimum_order", "Minimum order (₹)"],
-            ] as const
-          ).map(([key, label]) => (
-            <label key={key}>
-              {label}
+        <div className="space-y-6">
+          <StoreSettingsPanel />
+          <form
+            className="admin-form max-w-3xl"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              // The live table uses store_name / phone / address / is_open, and its id is a uuid.
+              const payload = {
+                store_name: config.name,
+                phone: config.contact_number,
+                address: config.store_address ?? "",
+                delivery_fee: config.delivery_fee,
+                free_delivery_above: config.free_delivery_above,
+                is_open: config.accepting_orders,
+                eta: config.eta,
+                minimum_order: config.minimum_order,
+                opening_hours: config.opening_hours ?? "",
+                handling_fee: config.handling_fee ?? 0,
+                replacement_policy: config.replacement_policy,
+                serviceable_pincodes: config.serviceable_pincodes.filter(Boolean),
+                cancellation_statuses: (config.cancellation_statuses ?? []).filter(Boolean),
+                updated_at: new Date().toISOString(),
+              };
+              const { data: existing } = await supabase
+                .from("store_settings")
+                .select("id")
+                .limit(1)
+                .maybeSingle();
+              // `as never`: the generated Supabase types are older than the live table.
+              const { error } = existing
+                ? await supabase
+                    .from("store_settings")
+                    .update(payload as never)
+                    .eq("id", existing.id)
+                : await supabase.from("store_settings").insert(payload as never);
+              if (error) toast.error(error.message);
+              else {
+                refresh();
+                toast.success("Store settings saved");
+              }
+            }}
+          >
+            <label>
+              Business name
+              <Input
+                value={config.name}
+                onChange={(e) => setConfig({ ...config, name: e.target.value })}
+              />
+            </label>
+            <label>
+              Contact number
+              <Input
+                value={config.contact_number}
+                onChange={(e) => setConfig({ ...config, contact_number: e.target.value })}
+              />
+            </label>
+            {(
+              [
+                ["eta", "Delivery estimate (minutes)"],
+                ["delivery_fee", "Delivery fee (₹)"],
+                ["free_delivery_above", "Free delivery above (₹)"],
+                ["minimum_order", "Minimum order (₹)"],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key}>
+                {label}
+                <Input
+                  type="number"
+                  min="0"
+                  required
+                  value={config[key]}
+                  onChange={(e) => setConfig({ ...config, [key]: Number(e.target.value) })}
+                />
+              </label>
+            ))}
+            <label>
+              Opening hours
+              <Input
+                value={config.opening_hours ?? ""}
+                onChange={(e) => setConfig({ ...config, opening_hours: e.target.value })}
+              />
+            </label>
+            <label>
+              Store address
+              <Input
+                value={config.store_address ?? ""}
+                onChange={(e) => setConfig({ ...config, store_address: e.target.value })}
+              />
+            </label>
+            <label>
+              Handling fee
               <Input
                 type="number"
                 min="0"
-                required
-                value={config[key]}
-                onChange={(e) => setConfig({ ...config, [key]: Number(e.target.value) })}
+                value={config.handling_fee ?? 0}
+                onChange={(e) => setConfig({ ...config, handling_fee: Number(e.target.value) })}
               />
             </label>
-          ))}
-          <label>
-            Opening hours
-            <Input
-              value={config.opening_hours ?? ""}
-              onChange={(e) => setConfig({ ...config, opening_hours: e.target.value })}
-            />
-          </label>
-          <label>
-            Store address
-            <Input
-              value={config.store_address ?? ""}
-              onChange={(e) => setConfig({ ...config, store_address: e.target.value })}
-            />
-          </label>
-          <label>
-            Handling fee
-            <Input
-              type="number"
-              min="0"
-              value={config.handling_fee ?? 0}
-              onChange={(e) => setConfig({ ...config, handling_fee: Number(e.target.value) })}
-            />
-          </label>
-          <label>
-            Cancelable statuses (comma separated)
-            <Input
-              value={(config.cancellation_statuses ?? []).join(",")}
-              onChange={(e) =>
-                setConfig({
-                  ...config,
-                  cancellation_statuses: e.target.value.split(",").map((s) => s.trim()),
-                })
-              }
-            />
-          </label>
-          <label>
-            Replacement policy
-            <Input
-              value={config.replacement_policy}
-              onChange={(e) => setConfig({ ...config, replacement_policy: e.target.value })}
-            />
-          </label>
-          <label>
-            Serviceable pincodes
-            <Input
-              value={config.serviceable_pincodes.join(",")}
-              onChange={(e) =>
-                setConfig({
-                  ...config,
-                  serviceable_pincodes: e.target.value.split(",").map((s) => s.trim()),
-                })
-              }
-            />
-          </label>
-          <label className="flex-row items-center">
-            <input
-              type="checkbox"
-              checked={config.accepting_orders}
-              onChange={(e) => setConfig({ ...config, accepting_orders: e.target.checked })}
-            />{" "}
-            Accept orders from verified live inventory
-          </label>
-          <Button type="submit">
-            <Save />
-            Save settings
-          </Button>
-        </form>
+            <label>
+              Cancelable statuses (comma separated)
+              <Input
+                value={(config.cancellation_statuses ?? []).join(",")}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    cancellation_statuses: e.target.value.split(",").map((s) => s.trim()),
+                  })
+                }
+              />
+            </label>
+            <label>
+              Replacement policy
+              <Input
+                value={config.replacement_policy}
+                onChange={(e) => setConfig({ ...config, replacement_policy: e.target.value })}
+              />
+            </label>
+            <label>
+              Serviceable pincodes
+              <Input
+                value={config.serviceable_pincodes.join(",")}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    serviceable_pincodes: e.target.value.split(",").map((s) => s.trim()),
+                  })
+                }
+              />
+            </label>
+            <label className="flex-row items-center">
+              <input
+                type="checkbox"
+                checked={config.accepting_orders}
+                onChange={(e) => setConfig({ ...config, accepting_orders: e.target.checked })}
+              />{" "}
+              Accept orders from verified live inventory
+            </label>
+            <Button type="submit">
+              <Save />
+              Save settings
+            </Button>
+          </form>
+        </div>
       )}
       {tab === "Reports" && (
         <>
@@ -920,6 +987,17 @@ export function AdminPage() {
                 }}
               />
             </label>
+            <div className="col-span-full">
+              <GalleryImagesField
+                value={gallery}
+                onChange={setGallery}
+                upload={async (file) => {
+                  const saved = await uploadPhoto(file);
+                  if (!saved) throw new Error("Photo upload failed");
+                  return saved;
+                }}
+              />
+            </div>
             <div className="flex gap-4 flex-wrap">
               <label className="flex-row items-center">
                 <input
@@ -1097,7 +1175,7 @@ export function AdminPage() {
         </DialogContent>
       </Dialog>
       <Dialog open={categoryOpen} onOpenChange={setCategoryOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Save category</DialogTitle>
           </DialogHeader>
@@ -1105,13 +1183,14 @@ export function AdminPage() {
             className="account-form"
             onSubmit={async (e) => {
               e.preventDefault();
+              const savedCategoryId =
+                catId ||
+                newCategoryId(
+                  catName,
+                  categories.map((c) => c.id),
+                );
               const { error } = await supabase.from("categories").upsert({
-                id:
-                  catId ||
-                  newCategoryId(
-                    catName,
-                    categories.map((c) => c.id),
-                  ),
+                id: savedCategoryId,
                 name: catName,
                 section: catSection,
                 image_index: catImage,
@@ -1123,6 +1202,8 @@ export function AdminPage() {
               });
               if (error) toast.error(error.message);
               else {
+                if (!saveCategoryCollage(savedCategoryId, catCollage))
+                  toast.error("Category saved, but the collage photos could not be stored.");
                 setCategoryOpen(false);
                 refresh();
                 toast.success("Category saved");
@@ -1151,6 +1232,7 @@ export function AdminPage() {
               <Textarea value={catSubs} onChange={(e) => setCatSubs(e.target.value)} />
             </label>
             <PicturePicker value={catImage} onChange={setCatImage} />
+            <CategoryCollageField value={catCollage} onChange={setCatCollage} />
             <Button type="submit">Save category</Button>
           </form>
         </DialogContent>

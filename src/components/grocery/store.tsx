@@ -14,11 +14,13 @@ import {
 import type { Json } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { isMissingRelationError } from "@/lib/supabase-errors";
+import type { HomeSettings } from "@/lib/home-settings";
 interface Store {
   products: Product[];
   categories: Category[];
   banners: Banner[];
   settings: StoreSettings;
+  homeSettings: HomeSettings;
   cart: Record<string, number>;
   add: (id: string, delta: number) => void;
   clear: () => void;
@@ -76,11 +78,10 @@ export function GroceryProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) return;
     let alive = true;
-    void supabase
-      .from("carts")
-      .select("items")
-      .eq("user_id", user.id)
-      .maybeSingle()
+    // Promise.resolve(...) turns Supabase's PromiseLike builder into a real Promise so .catch exists.
+    void Promise.resolve(
+      supabase.from("carts").select("items").eq("user_id", user.id).maybeSingle(),
+    )
       .then(({ data, error }) => {
         if (!alive) return;
         if (error) {
@@ -101,9 +102,7 @@ export function GroceryProvider({ children }: { children: ReactNode }) {
   const save = (next: Record<string, number>) => {
     setCart(next);
     if (user)
-      void supabase
-        .from("carts")
-        .upsert({ user_id: user.id, items: next as Json })
+      void Promise.resolve(supabase.from("carts").upsert({ user_id: user.id, items: next as Json }))
         .then(({ error }) => {
           if (error) reportCartStorageError(error, missingCartTableNotified);
         })

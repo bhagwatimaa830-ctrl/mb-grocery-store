@@ -3,7 +3,6 @@ import {
   categories as configuredCategories,
   defaultSettings,
   productImages,
-  products as configuredProducts,
   type Banner,
   type Category,
   type Product,
@@ -28,6 +27,8 @@ const LiveProduct = z.object({
   stock: z.number(),
   category_id: z.string().nullable(),
   image_url: z.string().nullable(),
+  // Extra "More photos" saved from the admin form (missing/null -> no extra photos).
+  gallery_images: z.array(z.string()).nullable().optional(),
   is_active: z.boolean(),
 });
 
@@ -58,6 +59,14 @@ const LiveSettings = z.object({
   delivery_fee: z.number(),
   free_delivery_above: z.number(),
   is_open: z.boolean(),
+  // Added by phase1_03_store_settings.sql. Optional so the app still loads before it is run.
+  eta: z.number().nullable().optional(),
+  minimum_order: z.number().nullable().optional(),
+  opening_hours: z.string().nullable().optional(),
+  handling_fee: z.number().nullable().optional(),
+  replacement_policy: z.string().nullable().optional(),
+  serviceable_pincodes: z.array(z.string()).nullable().optional(),
+  cancellation_statuses: z.array(z.string()).nullable().optional(),
 });
 
 type LiveCategoryRow = z.infer<typeof LiveCategory>;
@@ -79,14 +88,11 @@ export function adaptLiveCatalog(input: {
   const liveSettings = input.settings === null ? null : LiveSettings.parse(input.settings);
 
   const categoryConfig = new Map(configuredCategories.map((category) => [category.id, category]));
-  const sampleProductNames = new Set(
-    configuredProducts.map((product) => product.name.toLowerCase()),
-  );
   const normalizedCategories: Category[] = liveCategories.map((row) => {
     const config = row.slug ? categoryConfig.get(row.slug) : undefined;
     return {
       id: row.id,
-      slug: row.slug ?? undefined,
+      ...(row.slug ? { slug: row.slug } : {}),
       name: row.name,
       section: config?.section ?? "Shop by category",
       image_index:
@@ -136,7 +142,7 @@ export function adaptLiveCatalog(input: {
       description: row.description ?? "",
       image_index: category?.image_index ?? index % Math.max(1, productImages.length),
       image_url: row.image_url,
-      gallery_images: [],
+      gallery_images: row.gallery_images ?? [],
       tag: "",
       specifications: {
         ...(row.unit ? { "Pack size": row.unit } : {}),
@@ -144,8 +150,13 @@ export function adaptLiveCatalog(input: {
       },
       is_veg: !/\b(chicken|mutton|fish|seafood)\b/i.test(row.name),
       featured: true,
-      is_demo: sampleProductNames.has(row.name.toLowerCase()) || liveProductVariants.length === 0,
-      active: row.is_active,
+      // "Sample" = nothing real to sell: no variant rows AND no price. Never decided by name.
+      // A product with a price but no variant rows is sold as a single pack (its own price and
+      // stock), so it stays orderable.
+      is_demo: liveProductVariants.length === 0 && row.price <= 0,
+      // A product with no positive price is hidden from customers (still listed as "Hidden" in
+      // the admin) instead of being sold for ₹0.
+      active: row.is_active && variants.some((variant) => variant.price > 0),
       variants,
     };
   });
@@ -165,7 +176,7 @@ export function adaptLiveCatalog(input: {
       subtitle: row.subtitle ?? "",
       action_label: "Shop now",
       category_id: linkedCategory?.id ?? null,
-      tone: ["yellow", "pink", "blue"][index % 3],
+      tone: ["yellow", "pink", "blue"][index % 3] ?? "yellow",
       image_url: row.image_url,
       image_indexes: linkedCategory ? [linkedCategory.image_index] : [],
       position: row.sort_order,
@@ -181,6 +192,18 @@ export function adaptLiveCatalog(input: {
         delivery_fee: liveSettings.delivery_fee,
         free_delivery_above: liveSettings.free_delivery_above,
         accepting_orders: liveSettings.is_open,
+        store_address: liveSettings.address ?? "",
+        serviceable_pincodes: liveSettings.serviceable_pincodes ?? [],
+        ...(liveSettings.eta != null ? { eta: liveSettings.eta } : {}),
+        ...(liveSettings.minimum_order != null ? { minimum_order: liveSettings.minimum_order } : {}),
+        ...(liveSettings.opening_hours ? { opening_hours: liveSettings.opening_hours } : {}),
+        ...(liveSettings.handling_fee != null ? { handling_fee: liveSettings.handling_fee } : {}),
+        ...(liveSettings.replacement_policy
+          ? { replacement_policy: liveSettings.replacement_policy }
+          : {}),
+        ...(liveSettings.cancellation_statuses?.length
+          ? { cancellation_statuses: liveSettings.cancellation_statuses }
+          : {}),
       }
     : defaultSettings;
 

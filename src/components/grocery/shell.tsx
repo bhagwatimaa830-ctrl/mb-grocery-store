@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useStore } from "./store";
 import { money } from "@/data/catalogData";
+
 export function GroceryShell({ children }: { children: ReactNode }) {
   const { settings, location, setLocation, totals, user } = useStore();
   const [open, setOpen] = useState(false);
@@ -27,6 +28,8 @@ export function GroceryShell({ children }: { children: ReactNode }) {
   const [query, setQuery] = useState("");
   const nav = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isHome = pathname === "/";
+
   return (
     <>
       <div className="top-strip">
@@ -35,69 +38,71 @@ export function GroceryShell({ children }: { children: ReactNode }) {
         </span>
         <span>Made for Indore. Delivered with care.</span>
       </div>
-      <header className="main-header">
-        <div className="header-inner">
-          <Link to="/" className="brand">
-            <span className="brand-icon">
-              <ShoppingBag />
-            </span>
-            <span>
-              MB<span className="brand-grocery"> Grocery</span>
-              <small>MAA BHAGWATI GROCERY SHOP</small>
-            </span>
-          </Link>
-          <div className="header-divider" />
-          <Button variant="ghost" className="location-control" onClick={() => setOpen(true)}>
-            <span>
-              <strong>
-                Delivery in {settings?.eta ?? 11} minutes <ChevronDown size={15} />
-              </strong>
-              <small>
-                <MapPin size={12} />
-                {location}
-              </small>
-            </span>
-          </Button>
-          <form
-            className="search-box"
-            onSubmit={(e) => {
-              e.preventDefault();
-              nav({ to: "/search", search: { q: query } });
-            }}
-          >
-            <Search size={20} />
-            <input
-              aria-label="Search products"
-              placeholder={'Search "atta, dal, oil, chips and more"'}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {query && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Clear search"
-                onClick={() => setQuery("")}
-              >
-                <X />
-              </Button>
-            )}
-          </form>
-          <Button variant="ghost" asChild className="account-link">
-            <Link to="/account">
-              <UserRound />
-              {user ? "Account" : "Login"}
+      {!isHome && (
+        <header className="main-header">
+          <div className="header-inner">
+            <Link to="/" className="brand">
+              <span className="brand-icon">
+                <ShoppingBag />
+              </span>
+              <span>
+                MB<span className="brand-grocery"> Grocery</span>
+                <small>MAA BHAGWATI GROCERY SHOP</small>
+              </span>
             </Link>
-          </Button>
-          <Button asChild className="header-cart">
-            <Link to="/cart">
-              <ShoppingBag />
-              {totals.count ? `${totals.count} items · ${money(totals.total)}` : "My Cart"}
-            </Link>
-          </Button>
-        </div>
-      </header>
+            <div className="header-divider" />
+            <Button variant="ghost" className="location-control" onClick={() => setOpen(true)}>
+              <span>
+                <strong>
+                  Delivery in {settings?.eta ?? 11} minutes <ChevronDown size={15} />
+                </strong>
+                <small>
+                  <MapPin size={12} />
+                  {location}
+                </small>
+              </span>
+            </Button>
+            <form
+              className="search-box"
+              onSubmit={(e) => {
+                e.preventDefault();
+                nav({ to: "/search", search: { q: query } });
+              }}
+            >
+              <Search size={20} />
+              <input
+                aria-label="Search products"
+                placeholder={'Search "atta, dal, oil, chips and more"'}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {query && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Clear search"
+                  onClick={() => setQuery("")}
+                >
+                  <X />
+                </Button>
+              )}
+            </form>
+            <Button variant="ghost" asChild className="account-link">
+              <Link to="/account">
+                <UserRound />
+                {user ? "Account" : "Login"}
+              </Link>
+            </Button>
+            <Button asChild className="header-cart">
+              <Link to="/cart">
+                <ShoppingBag />
+                {totals.count ? `${totals.count} items · ${money(totals.total)}` : "My Cart"}
+              </Link>
+            </Button>
+          </div>
+        </header>
+      )}
       <main>{children}</main>
       <footer className="site-footer">
         <div className="benefits">

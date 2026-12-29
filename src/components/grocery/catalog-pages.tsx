@@ -11,13 +11,15 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { useStore } from "./store";
 import { ProductCard, QuantityControl } from "./product-card";
-import { CategoryTile } from "./home";
-import { money, productImages, type Product } from "@/data/catalogData";
+import { CategoryTile, productPicture } from "./home";
+import { ResolvedImage } from "./resolved-image";
+import { useCategoryIcons } from "./category-icons";
+import { money, productImages, type Category, type Product } from "@/data/catalogData";
 import { supabase } from "@/integrations/supabase/client";
+
 export function Categories() {
   const { categories } = useStore();
   const sections = [...new Set(categories.filter((c) => c.visible).map((c) => c.section))];
@@ -42,6 +44,18 @@ export function Categories() {
     </div>
   );
 }
+
+/**
+ * Thumbnail for a sidebar entry: a matching product's image when one exists
+ * ("All" uses the category's first product), otherwise the category image.
+ */
+function subcategoryThumb(subcategory: string, category: Category, products: Product[]): string {
+  const inCategory = products.filter((p) => p.active && p.category_id === category.id);
+  const match =
+    subcategory === "All" ? inCategory[0] : inCategory.find((p) => p.subcategory === subcategory);
+  return match ? productPicture(match) : (productImages[category.image_index] ?? "");
+}
+
 export function Catalog({
   categoryId,
   query = "",
@@ -52,6 +66,7 @@ export function Catalog({
   brand?: string;
 }) {
   const { categories, products } = useStore();
+  const icons = useCategoryIcons();
   const category = categories.find((c) => c.id === categoryId);
   const [sub, setSub] = useState("All");
   const [sort, setSort] = useState("featured");
@@ -95,17 +110,17 @@ export function Catalog({
     <div className="page-container">
       <div className="flex justify-between items-center">
         <div className="flex gap-3 items-center">
-          <Button variant="ghost" size="icon" asChild>
-            <Link to="/" aria-label="Back home">
+          <Button asChild size="icon" variant="ghost">
+            <Link aria-label="Back home" to="/">
               <ArrowLeft />
             </Link>
           </Button>
           <h1 className="page-title mb-0">{category?.name ?? (brand || "Find your favourites")}</h1>
         </div>
         <Button
-          variant="ghost"
-          size="icon"
           aria-label="Share collection"
+          size="icon"
+          variant="ghost"
           onClick={() => {
             navigator.clipboard
               .writeText(window.location.href)
@@ -131,7 +146,7 @@ export function Catalog({
             placeholder="Search for products, brands and more"
           />
           {search && (
-            <Button variant="ghost" onClick={() => setSearch("")} type="button">
+            <Button variant="ghost" type="button" onClick={() => setSearch("")}>
               Clear
             </Button>
           )}
@@ -192,7 +207,15 @@ export function Catalog({
                 className={sub === s ? "active" : ""}
                 onClick={() => setSub(s)}
               >
-                <img src={productImages[category.image_index]} alt="" />
+                <ResolvedImage
+                  src={
+                    icons[category.id]?.subs[s] ??
+                    (s === "All" ? (icons[category.id]?.image ?? "") : "")
+                  }
+                  fallback={subcategoryThumb(s, category, products)}
+                  alt=""
+                  loading="lazy"
+                />
                 {s}
               </Button>
             ))}
@@ -226,6 +249,7 @@ export function Catalog({
     </div>
   );
 }
+
 export function ProductDetails({ id }: { id: string }) {
   const { products, settings, user } = useStore();
   const p = products.find((p) => p.id === id);
@@ -242,6 +266,11 @@ export function ProductDetails({ id }: { id: string }) {
     );
   const v = p.variants.find((v) => v.id === selected) ?? p.variants[0];
   if (!v) return null;
+  // Main image first, then the extra photos (the catalog already signs/resolves storage paths).
+  const galleryImages = [
+    p.image_url || (productImages[p.image_index] ?? ""),
+    ...(p.gallery_images ?? []),
+  ];
   const wishlist = async () => {
     if (!user) {
       toast.info("Sign in to save your favourites");
@@ -259,24 +288,24 @@ export function ProductDetails({ id }: { id: string }) {
   return (
     <div className="page-container">
       <div className="flex justify-between">
-        <Button asChild variant="ghost" size="icon">
-          <Link to="/category/$id" params={{ id: p.category_id }} aria-label="Back to category">
+        <Button asChild size="icon" variant="ghost">
+          <Link aria-label="Back to category" to="/category/$id" params={{ id: p.category_id }}>
             <ArrowLeft />
           </Link>
         </Button>
         <div className="flex gap-2">
-          <Button variant="ghost" size="icon" aria-label="Save to wishlist" onClick={wishlist}>
+          <Button aria-label="Save to wishlist" onClick={wishlist} size="icon" variant="ghost">
             <Heart className={saved ? "text-primary fill-primary" : ""} />
           </Button>
-          <Button asChild variant="ghost" size="icon">
-            <Link to="/search" search={{ q: "" }} aria-label="Search">
+          <Button asChild size="icon" variant="ghost">
+            <Link aria-label="Search" to="/search" search={{ q: "" }}>
               <Search />
             </Link>
           </Button>
           <Button
-            variant="ghost"
-            size="icon"
             aria-label="Share product"
+            size="icon"
+            variant="ghost"
             onClick={() =>
               navigator.clipboard
                 .writeText(window.location.href)
@@ -289,7 +318,7 @@ export function ProductDetails({ id }: { id: string }) {
       </div>
       <div className="detail-layout">
         <ProductGallery
-          images={[p.image_url ?? productImages[p.image_index] ?? "", ...(p.gallery_images ?? [])]}
+          images={galleryImages}
           name={p.name}
           veg={p.is_veg}
         />
@@ -367,8 +396,8 @@ export function ProductDetails({ id }: { id: string }) {
                 Number(b.category_id === p.category_id) - Number(a.category_id === p.category_id),
             )
             .slice(0, 6)
-            .map((p) => (
-              <ProductCard product={p} key={p.id} />
+            .map((other) => (
+              <ProductCard key={other.id} product={other} />
             ))}
         </div>
       </section>

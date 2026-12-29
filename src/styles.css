@@ -154,9 +154,8 @@
     color: var(--color-foreground);
   }
 }
-
 @theme inline {
-  --font-sans: "DM Sans", sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --color-brand-yellow: var(--brand-yellow);
   --color-hero-surface: var(--hero-surface);
   --color-offer-yellow: var(--offer-yellow);
@@ -1985,4 +1984,274 @@ button {
 }
 .sales-report {
   margin-bottom: 25px;
+}
+/* ==========================================================================
+   Typography layer: crisp, Blinkit-style quick-commerce text.
+   Paste at the VERY END of styles.css so it overrides the earlier rules.
+   Font: Plus Jakarta Sans (loaded in src/routes/__root.tsx).
+   Sizes only change where the layout has room; mobile sizes stay as they were.
+   ========================================================================== */
+
+/* --- Rendering ----------------------------------------------------------- */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  text-rendering: optimizeLegibility;
+}
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: -0.003em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: none;
+}
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* --- Headings & section titles ------------------------------------------ */
+h1,
+h2,
+h3,
+h4 {
+  letter-spacing: -0.015em;
+}
+.page-title {
+  font-weight: 800;
+  line-height: 1.2;
+}
+.page-subtitle {
+  font-weight: 500;
+  line-height: 1.5;
+}
+.section-heading h2 {
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+.section-heading a {
+  font-weight: 700;
+}
+.heading-note {
+  font-weight: 500;
+}
+.empty-state h2,
+.detail-description h2,
+.bill-summary h2,
+.account-section h2,
+.auth-panel h1,
+.collection-intro h1,
+.hero-copy h1,
+.detail-info h1 {
+  font-weight: 800;
+}
+
+/* --- Header & navigation ------------------------------------------------- */
+.top-strip {
+  font-weight: 500;
+}
+.brand {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.brand small {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.location-control strong {
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.location-control small {
+  font-weight: 500;
+}
+.search-box input {
+  font-size: 13px;
+  font-weight: 500;
+}
+.account-link {
+  font-weight: 700;
+}
+.header-cart {
+  font-weight: 800;
+}
+.collection-tab {
+  font-weight: 700 !important;
+}
+.new-tag {
+  font-weight: 800;
+}
+.mobile-nav a {
+  font-weight: 600;
+}
+.mobile-nav a.active {
+  font-weight: 800;
+}
+.floating-cart span {
+  font-weight: 800;
+}
+
+/* --- Hero, offers, spotlight -------------------------------------------- */
+.hero-eyebrow {
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+.hero-copy p {
+  font-weight: 500;
+}
+.offer-tile span:first-child {
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+.offer-tile h3 {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.offer-tile p {
+  font-weight: 500;
+}
+.offer-action {
+  font-weight: 800;
+}
+.spotlight h3 {
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+.spotlight small {
+  font-weight: 500;
+}
+
+/* --- Category tiles ------------------------------------------------------ */
+.category-tile > span {
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+}
+
+/* --- Product cards ------------------------------------------------------- */
+.eta {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.product-name {
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+}
+.pack-size {
+  font-size: 11px;
+  font-weight: 500;
+}
+.price-row strong {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.price-row del {
+  font-size: 10px;
+  font-weight: 500;
+}
+.add-control {
+  font-weight: 800 !important;
+  letter-spacing: 0.02em;
+}
+.quantity-stepper strong {
+  font-weight: 800;
+}
+.sample-label {
+  font-size: 9px;
+  font-weight: 600;
+}
+.discount-label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+/* --- Catalog, detail, cart, forms, tables -------------------------------- */
+.subcategory-sidebar button {
+  font-weight: 600;
+}
+.subcategory-sidebar button.active {
+  font-weight: 700;
+}
+.detail-price {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.detail-purchase strong,
+.cart-item strong,
+.metric strong {
+  font-weight: 800;
+}
+.spec-grid strong,
+.cart-item h3,
+.benefits strong {
+  font-weight: 700;
+}
+.bill-row {
+  font-weight: 500;
+}
+.bill-row.total {
+  font-weight: 800;
+}
+.footer-brand {
+  font-weight: 800;
+}
+.checkout-form label,
+.account-form label,
+.admin-form label {
+  font-weight: 600;
+}
+.data-table th {
+  font-weight: 700;
+}
+
+/* --- Desktop-only size bumps (tablet/mobile sizes stay untouched) -------- */
+@media (min-width: 1101px) {
+  .top-strip {
+    font-size: 12px;
+  }
+  .local-note {
+    font-size: 11px;
+  }
+  .location-control small {
+    font-size: 12px;
+  }
+  .hero-eyebrow {
+    font-size: 10px;
+  }
+  .hero-copy p {
+    font-size: 13px;
+  }
+  .offer-tile span:first-child {
+    font-size: 9px;
+  }
+  .offer-tile p {
+    font-size: 11px;
+  }
+  .offer-action {
+    font-size: 11px !important;
+  }
+  .spotlight small,
+  .benefits small {
+    font-size: 11px;
+  }
+}
+@media (min-width: 701px) {
+  .category-tile > span {
+    font-size: 12px;
+  }
+}
+@media (max-width: 700px) {
+  .category-tile > span {
+    font-size: 10.5px;
+  }
 }

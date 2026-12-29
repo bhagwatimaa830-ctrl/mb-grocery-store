@@ -3,6 +3,7 @@ import { Clock, Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { money, productImages, type Product, type Variant } from "@/data/catalogData";
 import { useStore } from "./store";
+import { productImageUrl } from "../../lib/product-image";
 export function QuantityControl({ variant, product }: { variant: Variant; product: Product }) {
   const { cart, add } = useStore();
   const q = cart[variant.id] ?? 0;
@@ -45,16 +46,29 @@ export function ProductCard({ product }: { product: Product }) {
     variant && variant.mrp > variant.price && variant.mrp > 0
       ? Math.round((1 - variant.price / variant.mrp) * 100)
       : 0;
+  // Saved image_url first, then gallery_images[0]; storage paths become public URLs.
+  // The bundled sample picture is used only when the product has no real image.
+  const imageSrc = productImageUrl(product);
+  const sampleFallback = productImages[product.image_index] ?? "";
   return (
     <article className="product-card">
       {discount > 0 && <span className="discount-label">{discount}% OFF</span>}
       <Link to="/product/$id" params={{ id: product.id }} className="product-image">
         <img
-          src={product.image_url ?? productImages[product.image_index]}
+          src={imageSrc}
           alt={product.name}
           loading="lazy"
           width="384"
           height="384"
+          onError={(e) => {
+            const img = e.currentTarget;
+            if (img.dataset["fallbackApplied"] === "1" || !sampleFallback) {
+              img.style.visibility = "hidden";
+              return;
+            }
+            img.dataset["fallbackApplied"] = "1";
+            img.src = sampleFallback;
+          }}
         />
       </Link>
       <div className="product-card-content">
