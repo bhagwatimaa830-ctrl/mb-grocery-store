@@ -1,8 +1,11 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Store, Clock, Truck, LayoutGrid } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { supabase } from "@/integrations/supabase/client";
+import { mustWrite } from "@/lib/db-write";
 
 /* -------------------------------------------------------------------------- */
 /* Types & defaults                                                            */
@@ -119,62 +122,88 @@ export function sanitizeStoreSettings(raw: unknown): StoreSettings {
 }
 
 /* -------------------------------------------------------------------------- */
-/* localStorage-backed external store (SSR / hydration safe)                   */
+/* Supabase-backed settings (localStorage is only an offline cache)            */
 /* -------------------------------------------------------------------------- */
 
-const listeners = new Set<() => void>();
-let cachedRaw: string | null | undefined;
-let cachedValue: StoreSettings = DEFAULT_STORE_SETTINGS;
+const SETTINGS_QUERY_KEY = ["store-layout"];
 
-function readSnapshot(): StoreSettings {
-  if (typeof window === "undefined") return DEFAULT_STORE_SETTINGS;
-  let raw: string | null = null;
-  try {
-    raw = window.localStorage.getItem(STORE_SETTINGS_KEY);
-  } catch {
-    raw = null;
-  }
-  if (raw === cachedRaw) return cachedValue; // stable reference between reads
-  cachedRaw = raw;
-  try {
-    cachedValue = raw ? sanitizeStoreSettings(JSON.parse(raw)) : DEFAULT_STORE_SETTINGS;
-  } catch {
-    cachedValue = DEFAULT_STORE_SETTINGS;
-  }
-  return cachedValue;
-}
+type SettingsRow = {
+  delivery_fee: number | null;
+  free_delivery_above: number | null;
+  is_open: boolean | null;
+  layout: Record<string, unknown> | null;
+};
 
-function subscribe(onChange: () => void): () => void {
-  listeners.add(onChange);
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === STORE_SETTINGS_KEY || e.key === null) onChange();
-  };
-  window.addEventListener("storage", onStorage); // other tabs
-  return () => {
-    listeners.delete(onChange);
-    window.removeEventListener("storage", onStorage);
-  };
-}
-
-/** Non-hook read, e.g. for checkout logic. */
+/** Non-hook read of the last cached values (may be stale). */
 export function readStoreSettings(): StoreSettings {
-  return readSnapshot();
+  try {
+    const raw = window.localStorage.getItem(STORE_SETTINGS_KEY);
+    return raw ? sanitizeStoreSettings(JSON.parse(raw)) : DEFAULT_STORE_SETTINGS;
+  } catch {
+    return DEFAULT_STORE_SETTINGS;
+  }
 }
 
-/** Saves settings; returns false if the browser blocked storage. */
-export function saveStoreSettings(next: StoreSettings): boolean {
+async function fetchSettings(): Promise<StoreSettings> {
+  const { data, error } = await supabase.from("store_settings").select("*").limit(1).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error("store_settings row missing");
+  const row = data as unknown as SettingsRow;
+  const next = sanitizeStoreSettings({
+    ...row.layout,
+    deliveryFee: row.delivery_fee,
+    freeDeliveryThreshold: row.free_delivery_above,
+    storeOpen: row.is_open,
+  });
   try {
-    window.localStorage.setItem(STORE_SETTINGS_KEY, JSON.stringify(sanitizeStoreSettings(next)));
+    window.localStorage.setItem(STORE_SETTINGS_KEY, JSON.stringify(next));
   } catch {
+    // The cache is optional; the database value is still used.
+  }
+  return next;
+}
+
+function useSettingsQuery() {
+  return useQuery({
+    queryKey: SETTINGS_QUERY_KEY,
+    queryFn: fetchSettings,
+    refetchInterval: 30_000,
+  });
+}
+
+/** React hook: database values, with the cached copy while loading or offline. */
+export function useStoreSettings(): StoreSettings {
+  const { data } = useSettingsQuery();
+  const [cache, setCache] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
+  useEffect(() => setCache(readStoreSettings()), []);
+  return data ?? cache;
+}
+
+/** Saves to Supabase; returns false (and shows an error) if nothing was written. */
+export async function saveStoreSettings(next: StoreSettings): Promise<boolean> {
+  const s = sanitizeStoreSettings(next);
+  const { data, error } = await supabase.from("store_settings").select("id").limit(1).single();
+  if (error) {
+    toast.error(`Settings save failed: ${error.message}`);
     return false;
   }
-  listeners.forEach((l) => l());
-  return true;
-}
-
-/** React hook: defaults on the server and first hydration pass, then real values. */
-export function useStoreSettings(): StoreSettings {
-  return useSyncExternalStore(subscribe, readSnapshot, () => DEFAULT_STORE_SETTINGS);
+  return mustWrite(
+    supabase
+      .from("store_settings")
+      .update({
+        delivery_fee: s.deliveryFee,
+        free_delivery_above: s.freeDeliveryThreshold,
+        is_open: s.storeOpen,
+        layout: {
+          bestsellerCount: s.bestsellerCount,
+          bestsellerScale: s.bestsellerScale,
+          etaText: s.etaText,
+        },
+      } as never)
+      .eq("id", data.id)
+      .select(),
+    "Settings save",
+  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -200,12 +229,16 @@ const toDraft = (s: StoreSettings): Draft => ({
 });
 
 export function StoreSettingsPanel() {
-  const current = useStoreSettings();
-  const [draft, setDraft] = useState<Draft>(() => toDraft(current));
-  const dirty = JSON.stringify(draft) !== JSON.stringify(toDraft(current));
-  const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
+  const qc = useQueryClient();
+  const query = useSettingsQuery();
+  const current = query.data ?? DEFAULT_STORE_SETTINGS;
+  const [edited, setDraft] = useState<Draft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const draft = edited ?? toDraft(current);
+  const dirty = !!query.data && JSON.stringify(draft) !== JSON.stringify(toDraft(current));
+  const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...(d ?? toDraft(current)), ...p }));
 
-  const save = () => {
+  const save = async () => {
     const next = sanitizeStoreSettings({
       bestsellerCount: draft.count,
       bestsellerScale: draft.scale,
@@ -214,11 +247,18 @@ export function StoreSettingsPanel() {
       deliveryFee: draft.fee,
       storeOpen: draft.open,
     });
-    if (saveStoreSettings(next)) {
-      setDraft(toDraft(next));
-      toast.success("Store settings saved");
-    } else {
-      toast.error("Couldn't save settings. Please allow browser storage and try again.");
+    setSaving(true);
+    try {
+      if (await saveStoreSettings(next)) {
+        await qc.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
+        await qc.invalidateQueries({ queryKey: ["catalog"] });
+        setDraft(null);
+        toast.success("Store settings saved");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Settings save failed");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -231,6 +271,12 @@ export function StoreSettingsPanel() {
         <p className="text-sm text-muted-foreground">
           Changes apply to the storefront after you press Save Settings.
         </p>
+        {query.isLoading && <p className="text-sm text-muted-foreground">Loading settings…</p>}
+        {query.error && (
+          <p role="alert" className="text-sm text-destructive">
+            Could not load settings: {query.error.message}
+          </p>
+        )}
       </header>
 
       {/* Store open / closed */}
@@ -391,10 +437,10 @@ export function StoreSettingsPanel() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" onClick={save} disabled={!dirty}>
-          Save Settings
+        <Button type="button" onClick={() => void save()} disabled={!dirty || saving}>
+          {saving ? "Saving…" : "Save Settings"}
         </Button>
-        <Button type="button" variant="outline" onClick={reset}>
+        <Button type="button" variant="outline" onClick={reset} disabled={saving}>
           Reset to defaults
         </Button>
         {dirty && <span className="text-xs text-muted-foreground">Unsaved changes</span>}

@@ -65,6 +65,7 @@ export interface Category {
   subcategories: string[];
   position: number;
   visible: boolean;
+  collage_images?: string[];
 }
 export interface Variant {
   id: string;

@@ -9,11 +9,6 @@ const BUCKET_URL = new RegExp(
   `/storage/v1/object/(?:public|sign|authenticated)/${PHOTO_BUCKET}/([^?#]+)`,
   "i",
 );
-const SIGN_SECONDS = 6 * 60 * 60;
-const REUSE_IF_LONGER_THAN_MS = 30 * 60 * 1000;
-// Re-using a signed URL keeps the picture's address stable between catalog refreshes,
-// so the browser keeps it cached instead of re-downloading it every 30 seconds.
-const signedCache = new Map<string, { url: string; expiresAt: number }>();
 
 /** Bucket path for `storage:<path>` refs and old bucket URLs; null for external URLs. */
 const storagePathOf = (value: string): string | null => {
@@ -60,8 +55,9 @@ export const getCatalog = createServerFn({ method: "GET" }).handler(async () => 
   if (c.error && !missingCategories) throw c.error;
   if (s.error && !missingSettings) throw s.error;
   if (b.error && !missingBanners) throw b.error;
-  if (hs.error && !isMissingRelationError(hs.error, "home_settings"))
-    console.warn("Could not read home settings; using the defaults.", hs.error.message);
+  if (hs.error && !isMissingRelationError(hs.error, "home_settings")) {
+    throw hs.error;
+  }
 
   if (
     missingProducts ||
@@ -81,19 +77,9 @@ export const getCatalog = createServerFn({ method: "GET" }).handler(async () => 
     settings: missingSettings ? null : s.data,
     banners: b.data ?? [],
   });
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const resolve = async (url: string) => {
     const path = storagePathOf(url);
-    if (!path) return url;
-    // Photo files are admin-only in storage; the server signs the paths saved on products.
-    const cached = signedCache.get(path);
-    if (cached && cached.expiresAt - Date.now() > REUSE_IF_LONGER_THAN_MS) return cached.url;
-    const { data, error } = await supabaseAdmin.storage
-      .from(PHOTO_BUCKET)
-      .createSignedUrl(path, SIGN_SECONDS);
-    if (error) throw error;
-    signedCache.set(path, { url: data.signedUrl, expiresAt: Date.now() + SIGN_SECONDS * 1000 });
-    return data.signedUrl;
+    return path ? db.storage.from(PHOTO_BUCKET).getPublicUrl(path).data.publicUrl : url;
   };
   // One unreadable photo must not take the whole shop down: fall back to the built-in picture.
   const safe = async (url: string) => {
@@ -108,7 +94,7 @@ export const getCatalog = createServerFn({ method: "GET" }).handler(async () => 
     catalog.products.map(async (product) => ({
       ...product,
       image_url: product.image_url ? await safe(product.image_url) : null,
-      // "More photos" need the same signing as the main photo.
+      // "More photos" follow the same public URL resolution as the main photo.
       gallery_images: (
         await Promise.all((product.gallery_images ?? []).map((photo) => safe(photo)))
       ).filter((photo): photo is string => Boolean(photo)),
@@ -120,7 +106,7 @@ export const getCatalog = createServerFn({ method: "GET" }).handler(async () => 
       image_url: banner.image_url ? await safe(banner.image_url) : null,
     })),
   );
-  // Home banner + yellow deal box: photos are signed here, like product photos.
+  // Home banner + yellow deal box: photos use public URLs here, like product photos.
   const homeRaw = sanitizeHomeSettings(
     hs.error ? null : { banner: hs.data?.banner, deals: hs.data?.deals },
   );
@@ -136,7 +122,14 @@ export const getCatalog = createServerFn({ method: "GET" }).handler(async () => 
   };
   return {
     ...catalog,
-    categories: catalog.categories,
+    categories: await Promise.all(
+      catalog.categories.map(async (c) => ({
+        ...c,
+        collage_images: await Promise.all(
+          (c.collage_images ?? []).map(async (u) => (u ? ((await safe(u)) ?? "") : "")),
+        ),
+      })),
+    ),
     products,
     banners,
     homeSettings,

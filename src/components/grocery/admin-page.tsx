@@ -14,7 +14,7 @@ import { GalleryImagesField } from "./gallery-images-field";
 import { productImageUrl } from "@/lib/product-image";
 import { toStorageRef } from "./product-gallery";
 import { CategoryCollageField } from "./category-collage-field";
-import { emptyCollage, getCategoryCollage, saveCategoryCollage } from "./collage-photos";
+import { emptyCollage, normalizeCollage } from "./collage-photos";
 import { CategoryIconManager } from "./category-icon-manager";
 import { HomeSettingsPanel } from "./home-settings-panel";
 import {
@@ -29,8 +29,8 @@ import {
 import { money, type Product, type Variant } from "@/data/catalogData";
 import { getAdminData } from "@/lib/admin.functions";
 import { supabase } from "@/integrations/supabase/client";
+import { mustWrite } from "@/lib/db-write";
 import { toast } from "sonner";
-import type { Json } from "@/integrations/supabase/types";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** True only for real UUIDs, so sample ids like "display-..." never reach Supabase uuid columns. */
@@ -69,7 +69,8 @@ export function AdminPage() {
   const [catSubs, setCatSubs] = useState("");
   const [catSection, setCatSection] = useState("Grocery & Kitchen");
   const [catCollage, setCatCollage] = useState<string[]>(emptyCollage);
-  const [config, setConfig] = useState(settings);
+  const [editedConfig, setConfig] = useState<typeof settings | null>(null);
+  const config = editedConfig ?? settings;
   const { data, error, isLoading } = useQuery({
     queryKey: ["admin-data", user?.id],
     queryFn: () => getData(),
@@ -84,7 +85,7 @@ export function AdminPage() {
       qc.refetchQueries({ queryKey: ["catalog"] }),
     ]);
   };
-  const startEdit = (p: Product | null) => {
+  const startEdit = async (p: Product | null) => {
     setEdit(p);
     setName(p?.name ?? "");
     setCategory(p?.category_id ?? categories[0]?.id ?? "");
@@ -105,16 +106,21 @@ export function AdminPage() {
         },
       ],
     );
-    setOpen(true);
-    if (p)
-      void supabase
+    if (p) {
+      const { data: raw, error } = await supabase
         .from("products")
-        .select("image_url")
+        .select("*")
         .eq("id", p.id)
-        .single()
-        .then(({ data }) => {
-          if (data) setImageUrl(data.image_url ?? "");
-        });
+        .single();
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      const row = raw as any;
+      setImageUrl(row.image_url ?? "");
+      setGallery(row.gallery_images ?? []);
+    }
+    setOpen(true);
   };
   const saveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,40 +151,47 @@ export function AdminPage() {
       stock: variantRows.reduce((total, variant) => total + variant.stock, 0),
       is_active: active,
     };
-    // `as never`: the generated Supabase types may not list gallery_images yet (regenerate types.ts to remove this).
-    const { error } = await supabase.from("products").upsert(record as never);
-    if (error) {
-      toast.error(error.message);
+    if (!(await mustWrite(supabase.from("products").upsert(record as never).select(), "Product save")))
+      return;
+    const variantsOk = await mustWrite(
+      supabase
+        .from("variants")
+        .upsert(
+          variantRows.map((v, i) => ({
+            id: v.id,
+            product_id: id,
+            label: v.pack_size,
+            price: v.price,
+            mrp: v.mrp,
+            stock: v.stock,
+            sku:
+              (!v.sku.startsWith("display-") && v.sku.trim()) ||
+              `${id.slice(0, 8)}-${v.id.slice(0, 6)}-${i + 1}`,
+          })),
+        )
+        .select(),
+      "Pack sizes save",
+    );
+    if (!variantsOk) {
+      await refresh();
       return;
     }
     const removed = (edit?.variants ?? [])
       .map((v) => v.id)
       .filter(isUuid)
       .filter((vid) => !variantRows.some((v) => v.id === vid));
-    if (removed.length) {
-      const { error: de } = await supabase.from("variants").delete().in("id", removed);
-      if (de) {
-        toast.error(de.message);
-        return;
-      }
-    }
-    const { error: ve } = await supabase.from("variants").upsert(
-      variantRows.map((v, i) => ({
-        id: v.id,
-        label: v.pack_size,
-        price: v.price,
-        mrp: v.mrp,
-        stock: v.stock,
-        sku: v.sku.trim() || `${id.slice(0, 8)}-${v.id.slice(0, 6)}-${i + 1}`,
-        product_id: id,
-      })),
-    );
-    if (ve) {
-      toast.error(ve.message);
+    if (
+      removed.length &&
+      !(await mustWrite(
+        supabase.from("variants").delete().in("id", removed).select(),
+        "Pack size delete",
+      ))
+    ) {
+      await refresh();
       return;
     }
     setOpen(false);
-    refresh();
+    await refresh();
     toast.success("Product saved");
   };
   if (!user)
@@ -299,7 +312,7 @@ export function AdminPage() {
               onChange={(e) => setSearch(e.target.value)}
               className="max-w-sm"
             />
-            <Button onClick={() => startEdit(null)}>
+            <Button onClick={() => void startEdit(null)}>
               <Plus />
               Add product
             </Button>
@@ -341,7 +354,7 @@ export function AdminPage() {
                             variant="ghost"
                             size="icon"
                             aria-label={`Edit ${p.name}`}
-                            onClick={() => startEdit(p)}
+                            onClick={() => void startEdit(p)}
                           >
                             <Pencil />
                           </Button>
@@ -351,12 +364,14 @@ export function AdminPage() {
                             aria-label={`Delete ${p.name}`}
                             onClick={async () => {
                               if (!window.confirm(`Delete ${p.name}?`)) return;
-                              const { error } = await supabase
-                                .from("products")
-                                .delete()
-                                .eq("id", p.id);
-                              if (error) toast.error(error.message);
-                              else refresh();
+                              if (
+                                await mustWrite(
+                                  supabase.from("products").delete().eq("id", p.id).select(),
+                                  "Delete product",
+                                )
+                              ) {
+                                await refresh();
+                              }
                             }}
                           >
                             <Trash2 />
@@ -407,12 +422,18 @@ export function AdminPage() {
                         type="checkbox"
                         checked={c.visible}
                         onChange={async (e) => {
-                          const { error } = await supabase
-                            .from("categories")
-                            .update({ visible: e.target.checked })
-                            .eq("id", c.id);
-                          if (error) toast.error(error.message);
-                          else refresh();
+                          if (
+                            await mustWrite(
+                              supabase
+                                .from("categories")
+                                .update({ visible: e.target.checked } as never)
+                                .eq("id", c.id)
+                                .select(),
+                              "Category visibility",
+                            )
+                          ) {
+                            await refresh();
+                          }
                         }}
                       />
                     </td>
@@ -427,7 +448,7 @@ export function AdminPage() {
                           setCatSection(c.section);
                           setCatSubs(c.subcategories.join(", "));
                           setCatImage(c.image_index);
-                          setCatCollage(getCategoryCollage(c.id));
+                          setCatCollage(normalizeCollage(c.collage_images ?? []));
                           setCategoryOpen(true);
                         }}
                       >
@@ -439,12 +460,14 @@ export function AdminPage() {
                         aria-label={`Delete category ${c.name}`}
                         onClick={async () => {
                           if (!confirm("Delete this category? Remove its products first.")) return;
-                          const { error } = await supabase
-                            .from("categories")
-                            .delete()
-                            .eq("id", c.id);
-                          if (error) toast.error(error.message);
-                          else refresh();
+                          if (
+                            await mustWrite(
+                              supabase.from("categories").delete().eq("id", c.id).select(),
+                              "Delete category",
+                            )
+                          ) {
+                            await refresh();
+                          }
                         }}
                       >
                         <Trash2 />
@@ -506,13 +529,13 @@ export function AdminPage() {
                               toast.error("Stock must be a non-negative whole number");
                               return;
                             }
-                            const { error } = await supabase
-                              .from("variants")
-                              .update({ stock: n })
-                              .eq("id", v.id);
-                            if (error) toast.error(error.message);
-                            else {
-                              refresh();
+                            if (
+                              await mustWrite(
+                                supabase.from("variants").update({ stock: n }).eq("id", v.id).select(),
+                                "Stock update",
+                              )
+                            ) {
+                              await refresh();
                               toast.success("Stock updated");
                             }
                           }}
@@ -601,12 +624,18 @@ export function AdminPage() {
                         <select
                           value={o.status}
                           onChange={async (e) => {
-                            const { error } = await supabase
-                              .from("orders")
-                              .update({ status: e.target.value })
-                              .eq("id", o.id);
-                            if (error) toast.error(error.message);
-                            else refresh();
+                            if (
+                              await mustWrite(
+                                supabase
+                                  .from("orders")
+                                  .update({ status: e.target.value })
+                                  .eq("id", o.id)
+                                  .select(),
+                                "Order status update",
+                              )
+                            ) {
+                              await refresh();
+                            }
                           }}
                         >
                           {[
@@ -698,12 +727,18 @@ export function AdminPage() {
                       checked={c.active}
                       aria-label={`Active coupon ${c.code}`}
                       onChange={async (e) => {
-                        const { error } = await supabase
-                          .from("coupons")
-                          .update({ active: e.target.checked })
-                          .eq("code", c.code);
-                        if (error) toast.error(error.message);
-                        else refresh();
+                        if (
+                          await mustWrite(
+                            supabase
+                              .from("coupons")
+                              .update({ active: e.target.checked })
+                              .eq("code", c.code)
+                              .select(),
+                            "Coupon status",
+                          )
+                        ) {
+                          await refresh();
+                        }
                       }}
                     />
                   </td>
@@ -731,12 +766,14 @@ export function AdminPage() {
                       aria-label={`Delete coupon ${c.code}`}
                       onClick={async () => {
                         if (!confirm("Delete coupon?")) return;
-                        const { error } = await supabase
-                          .from("coupons")
-                          .delete()
-                          .eq("code", c.code);
-                        if (error) toast.error(error.message);
-                        else refresh();
+                        if (
+                          await mustWrite(
+                            supabase.from("coupons").delete().eq("code", c.code).select(),
+                            "Delete coupon",
+                          )
+                        ) {
+                          await refresh();
+                        }
                       }}
                     >
                       <Trash2 />
@@ -772,23 +809,28 @@ export function AdminPage() {
                 cancellation_statuses: (config.cancellation_statuses ?? []).filter(Boolean),
                 updated_at: new Date().toISOString(),
               };
-              const { data: existing } = await supabase
+              const { data: existing, error } = await supabase
                 .from("store_settings")
                 .select("id")
                 .limit(1)
-                .maybeSingle();
-              // `as never`: the generated Supabase types are older than the live table.
-              const { error } = existing
-                ? await supabase
-                    .from("store_settings")
-                    .update(payload as never)
-                    .eq("id", existing.id)
-                : await supabase.from("store_settings").insert(payload as never);
-              if (error) toast.error(error.message);
-              else {
-                refresh();
-                toast.success("Store settings saved");
+                .single();
+              if (error) {
+                toast.error(error.message);
+                return;
               }
+              const ok = await mustWrite(
+                supabase
+                  .from("store_settings")
+                  .update(payload as never)
+                  .eq("id", existing.id)
+                  .select(),
+                "Settings save",
+              );
+              if (!ok) return;
+              await refresh();
+              await qc.invalidateQueries({ queryKey: ["store-layout"] });
+              setConfig(null);
+              toast.success("Store settings saved");
             }}
           >
             <label>
@@ -1097,19 +1139,25 @@ export function AdminPage() {
             className="account-form"
             onSubmit={async (e) => {
               e.preventDefault();
-              const { error } = await supabase.from("coupons").upsert({
-                code: couponCode.toUpperCase(),
-                kind: couponKind,
-                value: Number(couponValue),
-                minimum: Number(couponMinimum),
-                max_discount: Number(couponMax),
-                expires_at: couponExpiry ? new Date(couponExpiry).toISOString() : null,
-                usage_limit: couponLimit ? Number(couponLimit) : null,
-              });
-              if (error) toast.error(error.message);
-              else {
+              if (
+                await mustWrite(
+                  supabase
+                    .from("coupons")
+                    .upsert({
+                      code: couponCode.toUpperCase(),
+                      kind: couponKind,
+                      value: Number(couponValue),
+                      minimum: Number(couponMinimum),
+                      max_discount: Number(couponMax),
+                      expires_at: couponExpiry ? new Date(couponExpiry).toISOString() : null,
+                      usage_limit: couponLimit ? Number(couponLimit) : null,
+                    })
+                    .select(),
+                  "Coupon save",
+                )
+              ) {
                 setCouponOpen(false);
-                refresh();
+                await refresh();
                 toast.success("Coupon saved");
               }
             }}
@@ -1189,25 +1237,30 @@ export function AdminPage() {
                   catName,
                   categories.map((c) => c.id),
                 );
-              const { error } = await supabase.from("categories").upsert({
-                id: savedCategoryId,
-                name: catName,
-                section: catSection,
-                image_index: catImage,
-                subcategories: catSubs
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter(Boolean) as Json,
-                position: categories.find((c) => c.id === catId)?.position ?? categories.length,
-              });
-              if (error) toast.error(error.message);
-              else {
-                if (!saveCategoryCollage(savedCategoryId, catCollage))
-                  toast.error("Category saved, but the collage photos could not be stored.");
-                setCategoryOpen(false);
-                refresh();
-                toast.success("Category saved");
-              }
+              const position = categories.find((c) => c.id === catId)?.position ?? categories.length;
+              const ok = await mustWrite(
+                supabase
+                  .from("categories")
+                  .upsert({
+                    id: savedCategoryId,
+                    name: catName,
+                    section: catSection,
+                    image_index: catImage,
+                    subcategories: catSubs
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                    position,
+                    sort_order: position,
+                    collage_images: catCollage,
+                  } as never)
+                  .select(),
+                "Category save",
+              );
+              if (!ok) return;
+              setCategoryOpen(false);
+              await refresh();
+              toast.success("Category saved");
             }}
           >
             <label>

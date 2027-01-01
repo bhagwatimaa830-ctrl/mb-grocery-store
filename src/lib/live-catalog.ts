@@ -13,8 +13,13 @@ const LiveCategory = z.object({
   id: z.string(),
   name: z.string(),
   slug: z.string().nullable(),
-  sort_order: z.number(),
-  position: z.number(),
+  sort_order: z.number().nullable(),
+  position: z.number().nullable(),
+  section: z.string().nullable().optional(),
+  image_index: z.number().nullable().optional(),
+  subcategories: z.array(z.string()).nullable().optional(),
+  visible: z.boolean().nullable().optional(),
+  collage_images: z.array(z.string()).nullable().optional(),
 });
 
 const LiveProduct = z.object({
@@ -74,6 +79,17 @@ type LiveProductRow = z.infer<typeof LiveProduct>;
 type LiveVariantRow = z.infer<typeof LiveVariant>;
 type LiveBannerRow = z.infer<typeof LiveBanner>;
 
+function rows<T extends z.ZodTypeAny>(schema: T, input: unknown, label: string): z.infer<T>[] {
+  return z
+    .array(z.unknown())
+    .parse(input ?? [])
+    .flatMap((row) => {
+      const r = schema.safeParse(row);
+      if (!r.success) console.error(`Bad ${label} row skipped`, r.error.issues);
+      return r.success ? [r.data] : [];
+    });
+}
+
 export function adaptLiveCatalog(input: {
   categories: unknown;
   products: unknown;
@@ -81,10 +97,10 @@ export function adaptLiveCatalog(input: {
   banners: unknown;
   settings: unknown;
 }) {
-  const liveCategories = z.array(LiveCategory).parse(input.categories ?? []);
-  const liveProducts = z.array(LiveProduct).parse(input.products ?? []);
-  const liveVariants = z.array(LiveVariant).parse(input.variants ?? []);
-  const liveBanners = z.array(LiveBanner).parse(input.banners ?? []);
+  const liveCategories = rows(LiveCategory, input.categories, "category");
+  const liveProducts = rows(LiveProduct, input.products, "product");
+  const liveVariants = rows(LiveVariant, input.variants, "variant");
+  const liveBanners = rows(LiveBanner, input.banners, "banner");
   const liveSettings = input.settings === null ? null : LiveSettings.parse(input.settings);
 
   const categoryConfig = new Map(configuredCategories.map((category) => [category.id, category]));
@@ -94,12 +110,15 @@ export function adaptLiveCatalog(input: {
       id: row.id,
       ...(row.slug ? { slug: row.slug } : {}),
       name: row.name,
-      section: config?.section ?? "Shop by category",
+      section: row.section ?? config?.section ?? "Shop by category",
       image_index:
-        config?.image_index ?? Math.abs(row.sort_order) % Math.max(1, productImages.length),
-      subcategories: config?.subcategories ?? [],
-      position: row.sort_order,
-      visible: true,
+        row.image_index ??
+        config?.image_index ??
+        Math.abs(row.sort_order ?? 0) % Math.max(1, productImages.length),
+      subcategories: row.subcategories ?? config?.subcategories ?? [],
+      position: row.sort_order ?? 0,
+      visible: row.visible ?? true,
+      collage_images: row.collage_images ?? [],
     };
   });
   const categoryById = new Map(normalizedCategories.map((category) => [category.id, category]));
