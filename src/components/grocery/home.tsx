@@ -1001,10 +1001,18 @@ export function Home() {
                 (p) => p.active && p.category_id === c.id,
               ).length;
               const remaining = totalActive - 4;
+             const rawDbCollage = (c as Category & { collage_images?: unknown }).collage_images;
+              const dbCollage = Array.isArray(rawDbCollage)
+                ? rawDbCollage.filter(
+                    (x): x is string => typeof x === "string" && x.trim().length > 0,
+                  )
+                : [];
+              const customCollage =
+                dbCollage.length > 0 ? dbCollage : (categoryCollages[c.id] ?? []);
               const pictures = collagePictures(
                 c,
                 products,
-                categoryCollages[c.id] ?? [],
+                customCollage,
                 resolveCategoryIconPicture(c, categoryIcons, products, FALLBACK_IMAGE),
               );
               return (
